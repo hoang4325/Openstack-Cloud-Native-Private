@@ -7,7 +7,7 @@
 | Node | Fixed IP | Vai trò |
 |---|---|---|
 | `k8s-control-01` | `10.20.0.10` | control-plane, quản lý cluster |
-| `k8s-worker-01` | `10.20.0.11` | worker, Traefik và workload |
+| `k8s-worker-01` | `10.20.0.11` | worker, Argo CD và platform workload |
 | `k8s-monitoring-01` | `10.20.0.12` | Prometheus/Grafana/Alertmanager |
 | `k8s-deploy-01` | `10.20.0.13` | Student app + backup Job; Tailscale `100.77.144.40` |
 
@@ -20,7 +20,8 @@ Kubernetes v1.36.5, Ubuntu 24.04, containerd, Calico VXLAN; Pod CIDR `192.168.0.
 - `ansible/playbooks/verify.yml` — read-only verification.
 - `ansible/playbooks/bootstrap.yml` — cấu hình node mới (**mutating**, có guard `bootstrap_allow_changes`).
 - `ansible/playbooks/add-workers.yml` — thêm worker mới, yêu cầu `--limit` đúng node và xác nhận riêng.
-- `ansible/playbooks/deploy-platform.yml` — Argo CD/Traefik; mặc định verify.
+- `ansible/playbooks/deploy-platform.yml` — Argo CD; mặc định verify.
+- `ansible/playbooks/deploy-lb.yml` — External HAProxy (`k8s-lb-01`).
 - `ansible/playbooks/manage-cinder-csi.yml` — mặc định verify.
 
 ## 3. Lệnh kiểm tra định kỳ — chạy trên `k8s-control-01`
@@ -47,7 +48,7 @@ Chạy `verify.yml` cần môi trường control node, SSH và `KUBECONFIG` đú
 ## 4. Các kết quả đã xác nhận
 
 - 4 node `Ready`, kube-system/Calico hoạt động, Pod giao tiếp qua cluster network.
-- Traefik và các ứng dụng chạy trên worker; MongoDB, Student API và Monitoring thu thập được metrics.
+- Các ứng dụng chạy trên worker; MongoDB, Student API và Monitoring thu thập được metrics.
 - Ansible source hỗ trợ read-only verify và thao tác bootstrap có điều kiện chấp thuận rõ ràng.
 
 ## 5. Khi Pod `Pending` / `NotReady`
@@ -76,7 +77,7 @@ Thêm node mới dùng `ansible/playbooks/add-workers.yml --limit <NEW_WORKER>`;
 
 - [x] 4 node Ready (đã quan sát từ kết quả thực tế trước đây)
 - [x] Calico và workload chạy
-- [x] Argo CD, Traefik và CSI có workload hoạt động
+- [x] Argo CD và Cinder CSI có workload hoạt động
 - [ ] Kiểm thử HA/mất control-plane (ngoài phạm vi; hệ thống không HA)
 
 **Source:** `ansible/`, `terraform/environments/lab/k8s-cluster/`.
