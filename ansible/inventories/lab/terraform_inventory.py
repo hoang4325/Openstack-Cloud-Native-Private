@@ -36,6 +36,36 @@ def terraform_nodes(tf_dir: Path) -> dict:
     return nodes
 
 
+def terraform_load_balancer(tf_dir: Path):
+    try:
+        result = subprocess.run(
+            ["terraform", f"-chdir={tf_dir}", "output", "-json"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=True,
+        )
+        outputs = json.loads(result.stdout)
+    except FileNotFoundError as exc:
+        raise RuntimeError("Terraform executable not found") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("Timed out reading Terraform outputs") from exc
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError("Cannot read Terraform outputs") from exc
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("Terraform outputs are not valid JSON") from exc
+    if not isinstance(outputs, dict):
+        raise ValueError("Invalid Terraform outputs")
+    if "load_balancer" not in outputs:
+        return None
+    output = outputs["load_balancer"]
+    if not isinstance(output, dict):
+        raise ValueError("Invalid load_balancer output")
+    if not isinstance(output.get("value"), dict):
+        raise ValueError("Invalid load_balancer value")
+    return output["value"]
+
+
 def build_inventory(nodes: dict) -> dict:
     inventory = {
         "_meta": {"hostvars": {}},
@@ -73,6 +103,40 @@ def build_inventory(nodes: dict) -> dict:
     return inventory
 
 
+def add_load_balancer(inventory: dict, lb):
+    inventory["load_balancers"] = {"hosts": []}
+    if lb is None:
+        return inventory
+    if not isinstance(lb, dict):
+        raise ValueError("Invalid load balancer mapping")
+    name = lb.get("name")
+    fixed = lb.get("fixed_ip")
+    floating = lb.get("floating_ip")
+    if not isinstance(name, str) or not HOST_PATTERN.fullmatch(name):
+        raise ValueError("Invalid load balancer hostname")
+    if lb.get("role") != "load_balancer":
+        raise ValueError("Invalid load balancer role")
+    if not isinstance(fixed, str):
+        raise ValueError("Missing load balancer fixed IP")
+    ipaddress.IPv4Address(fixed)
+    if floating is not None:
+        if not isinstance(floating, str):
+            raise ValueError("Invalid floating IP")
+        ipaddress.IPv4Address(floating)
+    hostvars = inventory["_meta"]["hostvars"]
+    if name in hostvars:
+        raise ValueError("Duplicate load balancer hostname")
+    if any(host.get("node_ip") == fixed for host in hostvars.values()):
+        raise ValueError(f"Duplicate load balancer fixed IP: {fixed}")
+    hostvars[name] = {
+        "ansible_host": floating or fixed,
+        "node_ip": fixed,
+        "k8s_role": "load_balancer",
+    }
+    inventory["load_balancers"]["hosts"].append(name)
+    return inventory
+
+
 def main():
     parser = argparse.ArgumentParser(description="Terraform-backed Ansible inventory")
     modes = parser.add_mutually_exclusive_group(required=True)
@@ -82,6 +146,8 @@ def main():
     try:
         tf_dir = Path(os.environ.get("ANSIBLE_TF_DIR", str(DEFAULT_TF_DIR))).expanduser().resolve()
         inventory = build_inventory(terraform_nodes(tf_dir))
+        lb = terraform_load_balancer(tf_dir)
+        inventory = add_load_balancer(inventory, lb)
         output = (inventory["_meta"]["hostvars"].get(args.host, {})
                   if args.host else inventory)
         print(json.dumps(output, indent=2))

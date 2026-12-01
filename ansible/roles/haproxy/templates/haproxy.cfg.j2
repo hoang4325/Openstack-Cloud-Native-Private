@@ -1,0 +1,147 @@
+# Managed by Ansible.
+# Do not edit manually.
+
+global
+    log /dev/log local0
+    log /dev/log local1 notice
+
+    user haproxy
+    group haproxy
+    daemon
+
+    maxconn {{ haproxy_maxconn }}
+
+    stats socket /run/haproxy/admin.sock mode 660 level admin
+
+defaults
+    log global
+
+    timeout connect 5s
+    timeout client 60s
+    timeout server 60s
+
+    timeout check 5s
+
+# ==========================================
+# Layer 4 - Kubernetes API Server
+# ==========================================
+
+frontend kubernetes_api
+    bind *:{{ haproxy_api_port }}
+    mode tcp
+
+    option tcplog
+    timeout client 1h
+
+    default_backend kubernetes_control_plane
+
+backend kubernetes_control_plane
+    mode tcp
+    balance roundrobin
+
+    option tcp-check
+    timeout server 1h
+
+{% for node in groups['k8s_control'] %}
+    server {{ node }} {{ hostvars[node].node_ip }}:6443 check inter {{ haproxy_check_interval }} fall 3 rise 2
+{% endfor %}
+
+# ==========================================
+# Layer 7 - HTTP Application Traffic
+# ==========================================
+
+frontend application_http
+    bind *:{{ haproxy_http_port }}
+    mode http
+
+    option httplog
+
+    acl is_student hdr(host) -i {{ haproxy_student_host }} {{ haproxy_student_host }}:80
+    acl is_grafana hdr(host) -i {{ haproxy_grafana_host }} {{ haproxy_grafana_host }}:80
+    acl is_prometheus hdr(host) -i {{ haproxy_prometheus_host }} {{ haproxy_prometheus_host }}:80
+
+    acl admin_network src {{ haproxy_admin_cidr }}
+
+    http-request deny if is_grafana !admin_network
+    http-request deny if is_prometheus !admin_network
+
+    http-request deny unless is_student or is_grafana or is_prometheus
+
+    http-request set-header X-Forwarded-For %[src]
+    http-request set-header X-Forwarded-Proto http
+
+{% if haproxy_backend_mode == 'legacy' %}
+
+    default_backend legacy_traefik
+
+# ==========================================
+# Temporary Traefik migration backend
+# ==========================================
+
+backend legacy_traefik
+    mode http
+    balance roundrobin
+
+    option httpchk
+    http-check send meth GET uri /healthz ver HTTP/1.1 hdr Host {{ haproxy_student_host }}
+    http-check expect status 200
+
+{% for node in groups['k8s_workers'] %}
+    server {{ node }} {{ hostvars[node].node_ip }}:{{ haproxy_legacy_nodeport }} check inter {{ haproxy_check_interval }} fall 3 rise 2
+{% endfor %}
+
+{% else %}
+
+    use_backend student_web if is_student
+    use_backend grafana_web if is_grafana
+    use_backend prometheus_web if is_prometheus
+
+# ==========================================
+# Student Management
+# ==========================================
+
+backend student_web
+    mode http
+    balance roundrobin
+
+    option httpchk
+    http-check send meth GET uri /healthz ver HTTP/1.1 hdr Host {{ haproxy_student_host }}
+    http-check expect status 200
+
+{% for node in groups['k8s_workers'] %}
+    server {{ node }} {{ hostvars[node].node_ip }}:{{ haproxy_student_nodeport }} check inter {{ haproxy_check_interval }} fall 3 rise 2
+{% endfor %}
+
+# ==========================================
+# Grafana
+# ==========================================
+
+backend grafana_web
+    mode http
+    balance roundrobin
+
+    option httpchk
+    http-check send meth GET uri /api/health ver HTTP/1.1 hdr Host {{ haproxy_grafana_host }}
+    http-check expect status 200
+
+{% for node in groups['k8s_workers'] %}
+    server {{ node }} {{ hostvars[node].node_ip }}:{{ haproxy_grafana_nodeport }} check inter {{ haproxy_check_interval }} fall 3 rise 2
+{% endfor %}
+
+# ==========================================
+# Prometheus
+# ==========================================
+
+backend prometheus_web
+    mode http
+    balance roundrobin
+
+    option httpchk
+    http-check send meth GET uri /-/ready ver HTTP/1.1 hdr Host {{ haproxy_prometheus_host }}
+    http-check expect status 200
+
+{% for node in groups['k8s_workers'] %}
+    server {{ node }} {{ hostvars[node].node_ip }}:{{ haproxy_prometheus_nodeport }} check inter {{ haproxy_check_interval }} fall 3 rise 2
+{% endfor %}
+
+{% endif %}
