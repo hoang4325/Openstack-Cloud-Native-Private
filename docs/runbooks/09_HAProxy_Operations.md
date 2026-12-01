@@ -82,8 +82,11 @@ Kỳ vọng: **10/10 backend server entries `UP`** (`1` Control Plane + `3` Work
 - **HTTP 502 / 503:**
   - Kiểm tra trạng thái backend qua `admin.sock` (`DOWN` / `UP`).
   - Kiểm tra NodePort Services & EndpointSlices trên Kubernetes:
-    `kubectl -n student get svc,endpointslice -l kubernetes.io/service-name=student-web-external`
-    `kubectl -n monitoring get svc,endpointslice`
+    ```bash
+    kubectl -n student get svc student-web-external
+    kubectl -n student get endpointslice -l kubernetes.io/service-name=student-web-external
+    kubectl -n monitoring get svc,endpointslice
+    ```
   - Kiểm tra log HAProxy trên `k8s-lb-01`: `sudo journalctl -u haproxy -n 100 --no-pager`.
 - **Timeout (`6443` hoặc `80`):**
   - Kiểm tra OpenStack Security Group `k8s-lb-01-sg` (cho phép `22`, `6443`, `80` từ `172.30.0.1/32`).
@@ -109,6 +112,12 @@ ansible-playbook playbooks/deploy-lb.yml -e lb_confirm_change=true
 1. **Kiểm tra trạng thái VM trên OpenStack:** `openstack server show k8s-lb-01` và console log nếu mất SSH.
 2. **Nếu dịch vụ HAProxy dừng:** SSH vào `172.30.0.156`, chạy `sudo haproxy -c -f /etc/haproxy/haproxy.cfg && sudo systemctl restart haproxy`.
 3. **Nếu cần truy cập khẩn cấp Kubernetes API khi `k8s-lb-01` down:** Quản trị viên có thể SSH trực tiếp vào Control Plane (`ssh ubuntu@172.30.0.104`) để chạy `kubectl`.
-4. **Nếu VM `k8s-lb-01` hỏng hoàn toàn:** Re-provision lại bằng Terraform (`terraform -chdir=terraform/environments/lab/k8s-cluster apply`) rồi chạy lại `ansible-playbook playbooks/deploy-lb.yml -e lb_confirm_change=true`.
+4. **Nếu VM `k8s-lb-01` hỏng hoàn toàn:** Kiểm tra replacement plan trước khi apply (vì VM vẫn có thể còn trong OpenStack/Terraform state):
+   ```bash
+   terraform -chdir=terraform/environments/lab/k8s-cluster plan \
+     -replace='module.load_balancer.openstack_compute_instance_v2.lb' \
+     -out=lb-recovery.plan
+   ```
+   Chỉ `apply` sau khi xác nhận đúng phạm vi thay thế, chấp nhận downtime, kiểm tra Floating IP sau recovery, rồi chạy lại `ansible-playbook playbooks/deploy-lb.yml -e lb_confirm_change=true`.
 
 **Source:** `terraform/modules/load-balancer/`, `ansible/roles/haproxy/`, `ansible/playbooks/deploy-lb.yml`, `kubernetes/platform/external-access/`.
