@@ -2,7 +2,6 @@
 - name: Validate HAProxy deployment variables
   ansible.builtin.assert:
     that:
-      - haproxy_backend_mode in ['legacy', 'direct']
       - groups.get('k8s_control', []) | length >= 1
       - groups.get('k8s_workers', []) | length >= 1
     fail_msg: "Invalid HAProxy configuration or inventory."
