@@ -2,10 +2,6 @@
 haproxy_api_port: 6443
 haproxy_http_port: 80
 
-haproxy_backend_mode: legacy
-
-haproxy_legacy_nodeport: 30080
-
 haproxy_student_nodeport: 30081
 haproxy_grafana_nodeport: 30300
 haproxy_prometheus_nodeport: 30900

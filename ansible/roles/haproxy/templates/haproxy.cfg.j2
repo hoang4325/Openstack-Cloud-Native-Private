@@ -70,28 +70,6 @@ frontend application_http
     http-request set-header X-Forwarded-For %[src]
     http-request set-header X-Forwarded-Proto http
 
-{% if haproxy_backend_mode == 'legacy' %}
-
-    default_backend legacy_traefik
-
-# ==========================================
-# Temporary Traefik migration backend
-# ==========================================
-
-backend legacy_traefik
-    mode http
-    balance roundrobin
-
-    option httpchk
-    http-check send meth GET uri /healthz ver HTTP/1.1 hdr Host {{ haproxy_student_host }}
-    http-check expect status 200
-
-{% for node in groups['k8s_workers'] %}
-    server {{ node }} {{ hostvars[node].node_ip }}:{{ haproxy_legacy_nodeport }} check inter {{ haproxy_check_interval }} fall 3 rise 2
-{% endfor %}
-
-{% else %}
-
     use_backend student_web if is_student
     use_backend grafana_web if is_grafana
     use_backend prometheus_web if is_prometheus
@@ -143,5 +121,3 @@ backend prometheus_web
 {% for node in groups['k8s_workers'] %}
     server {{ node }} {{ hostvars[node].node_ip }}:{{ haproxy_prometheus_nodeport }} check inter {{ haproxy_check_interval }} fall 3 rise 2
 {% endfor %}
-
-{% endif %}

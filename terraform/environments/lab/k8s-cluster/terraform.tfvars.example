@@ -10,9 +10,8 @@ foundation_state_path = "../foundation/terraform.tfstate"
 tenant_cidr    = "10.20.0.0/24"
 tenant_gateway = "10.20.0.1"
 
-# Dải mạng được phép SSH / truy cập NodePort Traefik.
-ssh_allowed_cidr     = "172.30.0.0/24"
-traefik_allowed_cidr = "172.30.0.1/32"
+# Dải mạng được phép SSH.
+ssh_allowed_cidr = "172.30.0.0/24"
 
 # Thay cho control_name/control_fixed_ip, worker_name/worker_fixed_ip, monitoring_name/monitoring_fixed_ip
 # của phiên bản cũ. Khóa của map là tên máy ảo; thêm worker mới chỉ cần thêm một dòng.

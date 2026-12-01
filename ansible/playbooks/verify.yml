@@ -24,7 +24,7 @@
 - name: Verify Helm releases without modifications
   hosts: k8s_control
   gather_facts: false
-  roles: [argocd, traefik, cinder_csi, monitoring_validate]
+  roles: [argocd, cinder_csi, monitoring_validate]
   vars:
     platform_action: verify
     cinder_csi_action: verify

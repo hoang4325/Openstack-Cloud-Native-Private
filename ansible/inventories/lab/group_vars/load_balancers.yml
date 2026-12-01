@@ -1,5 +1,3 @@
 ---
-# External HAProxy routes directly to application NodePorts.
-haproxy_backend_mode: direct
-
+# External HAProxy access policy.
 haproxy_admin_cidr: "172.30.0.1/32"
