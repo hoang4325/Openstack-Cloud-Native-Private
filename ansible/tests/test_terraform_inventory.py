@@ -47,6 +47,38 @@ class TestTerraformInventory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one"):
             module.build_inventory(self.nodes)
 
+    def test_load_balancer_group(self):
+        inventory = module.build_inventory(self.nodes)
+        lb = {
+            "name": "k8s-lb-01",
+            "role": "load_balancer",
+            "fixed_ip": "10.20.0.20",
+            "floating_ip": "172.30.0.150",
+        }
+        result = module.add_load_balancer(inventory, lb)
+        self.assertEqual(result["load_balancers"]["hosts"], ["k8s-lb-01"])
+        self.assertNotIn("load_balancers", result["k8s_cluster"]["children"])
+        self.assertEqual(
+            result["_meta"]["hostvars"]["k8s-lb-01"]["ansible_host"],
+            "172.30.0.150",
+        )
+
+    def test_missing_load_balancer(self):
+        inventory = module.build_inventory(self.nodes)
+        result = module.add_load_balancer(inventory, None)
+        self.assertEqual(result["load_balancers"]["hosts"], [])
+
+    def test_duplicate_load_balancer_ip(self):
+        inventory = module.build_inventory(self.nodes)
+        lb = {
+            "name": "k8s-lb-01",
+            "role": "load_balancer",
+            "fixed_ip": "10.20.0.10",
+            "floating_ip": "172.30.0.150",
+        }
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            module.add_load_balancer(inventory, lb)
+
 
 if __name__ == "__main__":
     unittest.main()

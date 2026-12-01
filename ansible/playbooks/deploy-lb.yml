@@ -1,0 +1,17 @@
+---
+- name: Deploy external HAProxy load balancer
+  hosts: load_balancers
+  become: true
+  gather_facts: true
+
+  pre_tasks:
+    - name: Require explicit deployment confirmation
+      ansible.builtin.assert:
+        that:
+          - lb_confirm_change | default(false) | bool
+        fail_msg: >
+          Use -e lb_confirm_change=true
+          to authorize HAProxy configuration changes.
+
+  roles:
+    - haproxy

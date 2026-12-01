@@ -1,0 +1,22 @@
+---
+haproxy_api_port: 6443
+haproxy_http_port: 80
+
+haproxy_backend_mode: legacy
+
+haproxy_legacy_nodeport: 30080
+
+haproxy_student_nodeport: 30081
+haproxy_grafana_nodeport: 30300
+haproxy_prometheus_nodeport: 30900
+
+haproxy_student_host: student.lab.test
+haproxy_grafana_host: grafana.lab.internal
+haproxy_prometheus_host: prometheus.lab.internal
+
+haproxy_maxconn: 4096
+haproxy_check_interval: 5s
+
+haproxy_admin_cidr: "172.30.0.1/32"
+
+lb_confirm_change: false

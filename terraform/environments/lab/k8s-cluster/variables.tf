@@ -144,3 +144,23 @@ variable "nodes" {
     }
   }
 }
+
+# ---------- External HAProxy ----------
+
+variable "lb_fixed_ip" {
+  description = "Fixed IP of external HAProxy"
+  type        = string
+  default     = "10.20.0.20"
+}
+
+variable "lb_admin_cidr" {
+  description = "Allowed SSH and Kubernetes API clients"
+  type        = string
+  default     = "172.30.0.1/32"
+}
+
+variable "lb_client_cidr" {
+  description = "Allowed HTTP application clients"
+  type        = string
+  default     = "172.30.0.1/32"
+}
