@@ -10,7 +10,7 @@
 - name: Extract Cinder-backed monitoring PVCs
   ansible.builtin.set_fact:
     monitoring_cinder_pvcs: >-
-      {{ (monitoring_pvcs.stdout | from_json).items
+      {{ (monitoring_pvcs.stdout | from_json)['items']
          | selectattr('spec.storageClassName', 'defined')
          | selectattr('spec.storageClassName', 'equalto', 'cinder-lvm')
          | list }}
