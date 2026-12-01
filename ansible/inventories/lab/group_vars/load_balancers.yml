@@ -1,8 +1,5 @@
 ---
-# Migration mode:
-# legacy: HAProxy -> Traefik NodePort
-# direct: HAProxy -> Application NodePort
-
-haproxy_backend_mode: legacy
+# External HAProxy routes directly to application NodePorts.
+haproxy_backend_mode: direct
 
 haproxy_admin_cidr: "172.30.0.1/32"
