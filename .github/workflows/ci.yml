@@ -65,15 +65,60 @@ jobs:
       - name: Render Cinder CSI chart
         run: |
           helm template cinder-csi cpo/openstack-cinder-csi \
-            --version 2.36.2 --namespace kube-system \
-            -f helm/storage/cinder-csi-values.yaml > /tmp/cinder.yaml
+            --version 2.36.2 --namespace kube-system > /tmp/cinder.yaml
           test -s /tmp/cinder.yaml
-      - name: Render Monitoring chart
+      - name: Render Monitoring chart from GitOps Application
         run: |
+          python3 -m pip install PyYAML==6.0.2
+          python3 - <<'PY'
+          import yaml
+          with open("gitops/applications/monitoring.yaml") as f:
+              app = yaml.safe_load(f)
+          source = app["spec"]["source"]
+          assert source["targetRevision"] == "92.14.1", source["targetRevision"]
+          with open("/tmp/monitoring-values.yaml", "w") as out:
+              yaml.safe_dump(source["helm"]["valuesObject"], out)
+          PY
           helm template monitoring prometheus-community/kube-prometheus-stack \
-            --version 91.8.1 --namespace monitoring --skip-crds \
-            -f helm/monitoring/values.yaml \
-            -f helm/monitoring/persistence-grafana.values.yaml \
-            -f helm/monitoring/persistence-alertmanager.values.yaml \
-            -f helm/monitoring/persistence-prometheus.values.yaml > /tmp/monitoring.yaml
+            --version 92.14.1 --namespace monitoring --skip-crds \
+            -f /tmp/monitoring-values.yaml > /tmp/monitoring.yaml
           grep -q 'storageClassName: cinder-lvm' /tmp/monitoring.yaml
+
+  kubernetes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.36.5
+      - name: Build external-access manifests
+        run: |
+          kubectl kustomize \
+            kubernetes/platform/external-access \
+            > /tmp/external-access.yaml
+          test -s /tmp/external-access.yaml
+      - name: Validate NodePort configuration
+        run: |
+          python3 -m pip install PyYAML==6.0.2
+          python3 - <<'PY'
+          import yaml
+          with open("/tmp/external-access.yaml") as f:
+              resources = list(yaml.safe_load_all(f))
+          expected = {
+              "student-web-external": 30081,
+              "grafana-external": 30300,
+              "prometheus-external": 30900,
+          }
+          actual = {}
+          for resource in resources:
+              assert resource["kind"] == "Service"
+              spec = resource["spec"]
+              assert spec["type"] == "NodePort"
+              assert spec["externalTrafficPolicy"] == "Cluster"
+              assert spec["selector"]
+              name = resource["metadata"]["name"]
+              actual[name] = spec["ports"][0]["nodePort"]
+          assert len(resources) == 3
+          assert actual == expected, actual
+          print("External access manifests: PASS")
+          PY
