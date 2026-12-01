@@ -14,9 +14,9 @@
     - name: Verify the declared inventory nodes are registered and Ready
       ansible.builtin.assert:
         that:
-          - item in ((cluster_nodes.stdout | from_json).items | map(attribute='metadata.name') | list)
+          - item in ((cluster_nodes.stdout | from_json)['items'] | map(attribute='metadata.name') | list)
           - >-
-            ((cluster_nodes.stdout | from_json).items
+            ((cluster_nodes.stdout | from_json)['items']
              | selectattr('metadata.name', 'equalto', item) | first).status.conditions
              | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | first == 'True'
       loop: "{{ groups['k8s_control'] + groups['k8s_workers'] }}"
