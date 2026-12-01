@@ -30,13 +30,6 @@ locals {
         direction        = "ingress"
         remote_ip_prefix = var.tenant_cidr
       }
-      traefik_http_nodeport = {
-        direction        = "ingress"
-        protocol         = "tcp"
-        port_min         = var.traefik_nodeport
-        port_max         = var.traefik_nodeport
-        remote_ip_prefix = var.traefik_allowed_cidr
-      }
     },
     var.additional_security_group_rules,
   )

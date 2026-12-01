@@ -77,18 +77,6 @@ variable "icmp_allowed_cidr" {
   default     = "0.0.0.0/0"
 }
 
-variable "traefik_nodeport" {
-  description = "NodePort HTTP của Traefik (khớp helm/traefik/values.yaml)."
-  type        = number
-  default     = 30080
-}
-
-variable "traefik_allowed_cidr" {
-  description = "Dải mạng được truy cập NodePort của Traefik. Mặc định chỉ cho host OpenStack (gateway của mạng external)."
-  type        = string
-  default     = "172.30.0.1/32"
-}
-
 variable "additional_security_group_rules" {
   description = "Rule bổ sung gộp vào bộ rule cơ bản (cùng cấu trúc với security_group_rules của module)."
   type = map(object({
