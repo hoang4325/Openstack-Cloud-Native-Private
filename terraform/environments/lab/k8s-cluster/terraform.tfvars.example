@@ -35,4 +35,15 @@ nodes = {
     fixed_ip                = "10.20.0.12"
     floating_ip_description = "Floating IP for Kubernetes monitoring worker"
   }
+  "k8s-deploy-01" = {
+    role                    = "worker"
+    flavor                  = "k8s-deploy"
+    fixed_ip                = "10.20.0.13"
+    floating_ip_description = "Floating IP for deployment worker"
+  }
 }
+
+# External HAProxy
+lb_fixed_ip    = "10.20.0.20"
+lb_admin_cidr  = "172.30.0.1/32"
+lb_client_cidr = "172.30.0.1/32"

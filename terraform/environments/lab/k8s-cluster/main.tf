@@ -72,3 +72,24 @@ module "k8s_cluster" {
   nodes                = var.nodes
   common_tags          = var.common_tags
 }
+
+module "load_balancer" {
+  source = "../../../modules/load-balancer"
+
+  name         = "k8s-lb-01"
+  image_id     = local.foundation.image_id
+  flavor_id    = local.foundation.flavor_ids["k8s-lb"]
+  keypair_name = local.foundation.keypair_name
+
+  network_id = module.k8s_cluster.network_id
+  subnet_id  = module.k8s_cluster.subnet_id
+  fixed_ip   = var.lb_fixed_ip
+
+  external_network_name = local.foundation.external_network_name
+  external_subnet_id    = local.foundation.external_subnet_id
+
+  admin_cidr  = var.lb_admin_cidr
+  client_cidr = var.lb_client_cidr
+
+  depends_on = [module.k8s_cluster]
+}

@@ -29,3 +29,8 @@ output "security_group_id" {
   description = "ID security group của các node."
   value       = openstack_networking_secgroup_v2.nodes.id
 }
+
+output "subnet_id" {
+  description = "ID of the Kubernetes tenant subnet"
+  value       = openstack_networking_subnet_v2.this.id
+}
