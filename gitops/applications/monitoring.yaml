@@ -27,13 +27,7 @@ spec:
         # Prometheus
         prometheus:
           ingress:
-            enabled: true
-            ingressClassName: traefik
-            hosts:
-              - prometheus.lab.internal
-            paths:
-              - /
-            pathType: Prefix
+            enabled: false
 
           prometheusSpec:
             nodeSelector:
@@ -78,11 +72,7 @@ spec:
             type: ClusterIP
 
           ingress:
-            enabled: true
-            ingressClassName: traefik
-            hosts:
-              - grafana.lab.internal
-            path: /
+            enabled: false
 
         # Alertmanager
         alertmanager:
