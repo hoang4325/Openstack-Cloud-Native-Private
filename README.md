@@ -1,186 +1,299 @@
-# OpenStack Cloud-Native Private Infrastructure Lab
+# OpenStack Cloud-Native Private Infrastructure
 
-> **OpenStack · Terraform · Ansible · HAProxy · Kubernetes · Calico · Cinder CSI · Argo CD · Jenkins · Prometheus · Grafana · MongoDB · NFS**
+> Private Cloud Lab · Infrastructure as Code · Kubernetes · GitOps · Observability · Backup & Recovery
 
-Hệ thống **Private Cloud Lab** được xây dựng trên **OpenStack All-in-One (Kolla-Ansible)**, cung cấp hạ tầng **5 máy ảo** gồm **1 External HAProxy Load Balancer** và cụm **Kubernetes 4 node** (1 Control Plane, 3 Workers). Tài nguyên cloud được quản lý bằng Terraform; Ansible đảm nhiệm cấu hình node, Kubernetes, HAProxy và nền tảng; Argo CD đồng bộ ứng dụng theo GitOps. Hệ thống tích hợp ứng dụng Student Management, lưu trữ Cinder CSI, giám sát tập trung và sao lưu MongoDB sang NFS Server bên ngoài OpenStack.
+Dự án xây dựng và vận hành một nền tảng **Private Cloud trên OpenStack All-in-One**, triển khai Kubernetes bằng kubeadm, tự động hóa hạ tầng với Terraform và Ansible, định tuyến lưu lượng qua External HAProxy và quản lý ứng dụng theo mô hình GitOps với Argo CD.
 
----
+Hệ thống sử dụng ứng dụng Student Management (React, Spring Boot, MongoDB) làm workload thực tế để kiểm chứng quy trình triển khai, lưu trữ persistent, giám sát, cảnh báo, sao lưu và khôi phục dữ liệu. Dự án tập trung vào kỹ năng DevOps/System Engineering trên hạ tầng tự quản lý, không sử dụng dịch vụ Kubernetes managed.
 
-## 1. Kiến trúc As-built tổng thể
+## 1. Kiến trúc hệ thống
 
-Kiến trúc hiện tại kết hợp các lớp: **OpenStack AIO + Terraform IaC → External HAProxy (L4/L7) → Kubernetes 4-Node Platform → GitOps & Applications → Observability → Backup & Recovery**.
+![Sơ đồ kiến trúc Kubernetes trên OpenStack](docs/architecture/S%C6%A1%20%C4%91%E1%BB%93%20ki%E1%BA%BFn%20tr%C3%BAc%20Kubernetes.png)
 
-```mermaid
-flowchart TB
-    Client["Admin / Client (AIO Host 172.30.0.1)"]
-    subgraph OpenStack["OpenStack All-in-One (Kolla-Ansible)"]
-        FIP["External Network (172.30.0.0/24)"]
-        subgraph Tenant["Tenant Network (10.20.0.0/24)"]
-            LB["k8s-lb-01 (10.20.0.20)<br/>External HAProxy<br/>L4 :6443 | L7 :80"]
-            CP["k8s-control-01 (10.20.0.10)<br/>Control Plane · etcd · API :6443"]
-            W1["k8s-worker-01 (10.20.0.11)<br/>Argo CD · Platform Services"]
-            W2["k8s-monitoring-01 (10.20.0.12)<br/>Prometheus · Grafana · Alertmanager · Exporter"]
-            W3["k8s-deploy-01 (10.20.0.13)<br/>Student Web/API · MongoDB · Backup CronJob"]
-        end
-        Cinder["OpenStack Cinder LVM<br/>(cinder-lvm · Retain)"]
-    end
-    NFS["External NFS Server (VMware)<br/>100.127.56.99:/srv/nfs/mongodb-backups"]
+*Kiến trúc tổng thể: 1 External HAProxy, 1 Kubernetes Control Plane, 3 Worker Nodes, Cinder CSI và NFS Backup Server bên ngoài OpenStack.*
 
-    Client -->|":6443 TLS Passthrough"| LB
-    Client -->|":80 Host-based HTTP"| LB
-    LB -->|"TCP :6443"| CP
-    LB -->|"NodePort :30081 / :30300 / :30900"| W1
-    LB -->|"NodePort :30081 / :30300 / :30900"| W2
-    LB -->|"NodePort :30081 / :30300 / :30900"| W3
-    W2 --- Cinder
-    W3 --- Cinder
-    W3 -->|"Tailscale + NFS"| NFS
-```
+Hệ thống được tổ chức thành các lớp chức năng:
 
----
+| Lớp | Công nghệ | Chức năng |
+| --- | --- | --- |
+| Private Cloud | OpenStack, Kolla-Ansible | Cung cấp compute, network, image, identity và block storage |
+| Infrastructure as Code | Terraform | Khai báo và quản lý tài nguyên OpenStack |
+| Configuration Management | Ansible | Bootstrap Kubernetes, cấu hình dịch vụ và kiểm tra hệ thống |
+| Load Balancing | HAProxy | Định tuyến Kubernetes API ở Layer 4 và HTTP ở Layer 7 |
+| Container Platform | Kubernetes, containerd, Calico | Điều phối workload, container runtime và mạng Pod |
+| CI/CD & GitOps | Jenkins, GitHub Actions, Argo CD | Build image, kiểm tra cấu hình, quản lý triển khai qua Git |
+| Application | React, Nginx, Spring Boot, MongoDB | Workload Student Management |
+| Persistent Storage | OpenStack Cinder CSI | Cấp phát và gắn block volume cho workload có trạng thái |
+| Observability | Prometheus, Grafana, Alertmanager | Thu thập metrics, dashboard và cảnh báo Telegram |
+| Backup & Recovery | Kubernetes CronJob, Tailscale, NFS | Sao lưu MongoDB ra ngoài OpenStack và kiểm thử khôi phục |
 
-## 2. Các lớp kiến trúc & Technology Stack
+## 2. Private Cloud & Infrastructure Automation
 
-| Lớp | Thành phần | Vai trò |
-|---|---|---|
-| Private Cloud | OpenStack Kolla-Ansible AIO | Cung cấp compute, network, image và block storage |
-| Infrastructure as Code | Terraform | Quản lý image, flavor, keypair, Neutron network, router, security group, port, VM và floating IP |
-| External Load Balancer | **HAProxy** (`k8s-lb-01`) | L4 TLS passthrough cho Kubernetes API (`:6443`) và L7 host-based routing (`:80`) tới NodePorts |
-| Configuration Management | Ansible | Cấu hình Ubuntu, containerd, Kubernetes, Calico, HAProxy và các dịch vụ nền tảng |
-| Container Orchestration | Kubernetes (`kubeadm` v1.36.5) | Điều phối container trên 4 node |
-| Container Networking | Calico CNI (VXLAN) | Cung cấp kết nối mạng giữa các Pod |
-| GitOps | Argo CD, Kustomize, Helm | Quản lý cấu hình ứng dụng, external NodePorts và monitoring từ Git |
-| Application | React, Spring Boot, MongoDB | Ứng dụng Student Management và cơ sở dữ liệu |
-| Persistent Storage | OpenStack Cinder CSI | Cấp phát PersistentVolume (`cinder-lvm`, `Retain`) cho workload Kubernetes |
-| Observability | Prometheus, Grafana, Alertmanager | Thu thập metrics, trực quan hóa và gửi cảnh báo Telegram |
-| Backup & Recovery | Kubernetes CronJob, Tailscale, NFS | Sao lưu MongoDB định kỳ đến máy chủ độc lập với OpenStack |
+### OpenStack
 
----
+OpenStack được triển khai theo mô hình All-in-One bằng Kolla-Ansible trên Linux. Các dịch vụ chính gồm **Nova** (compute), **Neutron** (network), **Glance** (image), **Keystone** (identity) và **Cinder** (block storage).
 
-## 3. Hạ tầng OpenStack, Mạng và Máy ảo (5 VMs)
+| Máy ảo | Vai trò | Fixed IP | vCPU | RAM | Disk |
+| --- | --- | --- | ---: | ---: | ---: |
+| `k8s-lb-01` | External HAProxy | `10.20.0.20` | 1 | 1 GiB | 20 GiB |
+| `k8s-control-01` | Kubernetes Control Plane | `10.20.0.10` | 2 | 4 GiB | 20 GiB |
+| `k8s-worker-01` | Platform / Argo CD | `10.20.0.11` | 2 | 2 GiB | 20 GiB |
+| `k8s-monitoring-01` | Monitoring / Exporters | `10.20.0.12` | 4 | 4 GiB | 40 GiB |
+| `k8s-deploy-01` | Application / MongoDB / Backup | `10.20.0.13` | 2 | 4 GiB | 50 GiB |
+| **Tổng cấp phát** | **5 VM** | | **11** | **15 GiB** | **150 GiB** |
 
-Terraform chia thành hai environment: `foundation` (image, flavors, keypair, external network) và `k8s-cluster` (tenant network, 4 node Kubernetes và VM `k8s-lb-01`). Ansible đọc Terraform outputs qua Dynamic Inventory (`terraform_inventory.py`) với hai group độc lập: `k8s_cluster` và `load_balancers`.
-
-### Thông tin 5 máy ảo
-
-| VM | Vai trò | Fixed IP | vCPU | RAM | Disk |
-|---|---|---|---|---|---|
-| `k8s-lb-01` | External HAProxy Load Balancer | `10.20.0.20` | 1 | 1 GiB | 20 GiB |
-| `k8s-control-01` | Kubernetes Control Plane (`etcd`, API Server) | `10.20.0.10` | 2 | 4 GiB | 20 GiB |
-| `k8s-worker-01` | Kubernetes Worker (Argo CD, platform) | `10.20.0.11` | 2 | 2 GiB | 20 GiB |
-| `k8s-monitoring-01` | Kubernetes Worker (Prometheus, Grafana, Alertmanager) | `10.20.0.12` | 4 | 4 GiB | 40 GiB |
-| `k8s-deploy-01` | Kubernetes Worker (Student App, MongoDB, Backup Job) | `10.20.0.13` | 2 | 4 GiB | 50 GiB |
-| **Tổng VM** | **5 VMs (1 LB + 4 K8s Nodes)** | — | **11** | **15 GiB** | **150 GiB** |
-
-*(Tổng tài nguyên cấp phát cho 5 VM, chưa bao gồm tài nguyên của Linux Host, OpenStack AIO và NFS Server bên ngoài.)*
-
-### Hạ tầng mạng
+Tài nguyên trên chưa bao gồm OpenStack AIO host, các Cinder volume và NFS Server bên ngoài. HAProxy là VM độc lập, không tham gia Kubernetes cluster.
 
 | Mạng | CIDR | Mục đích |
-|---|---|---|
-| Tenant network | `10.20.0.0/24` | Giao tiếp giữa HAProxy và các node Kubernetes |
-| External/provider network | `172.30.0.0/24` | Floating IP (`172.30.0.156` cho HAProxy) và truy cập từ AIO (`172.30.0.1/32`) |
-| Kubernetes Pod CIDR | `192.168.0.0/16` | Mạng Pod do Calico VXLAN quản lý |
-| Kubernetes Service CIDR | `10.96.0.0/12` | Địa chỉ ảo của Kubernetes Services |
+| --- | --- | --- |
+| Provider / External | `172.30.0.0/24` | Floating IP và truy cập quản trị từ AIO |
+| Tenant | `10.20.0.0/24` | Giao tiếp giữa HAProxy và các Kubernetes VM |
+| Pod network | `192.168.0.0/16` | Mạng Pod qua Calico VXLAN |
+| Service network | `10.96.0.0/12` | Địa chỉ ảo của Kubernetes Services |
 
----
+### Terraform — Infrastructure as Code
 
-## 4. Luồng truy cập & Service Access Matrix
+Terraform quản lý tài nguyên theo module, chia state thành hai environment độc lập:
 
-HAProxy tiếp nhận traffic bên ngoài và định tuyến trực tiếp đến NodePort Services (`externalTrafficPolicy: Cluster`) trên 3 worker Kubernetes (đã loại bỏ Traefik Ingress Controller).
+- `foundation`: image, flavor, keypair và thông tin external network.
+- `k8s-cluster`: tenant network, subnet, router, security group, Neutron port, Kubernetes VM và floating IP; sử dụng output của foundation.
+- Module `load-balancer`: VM HAProxy, port, fixed IP, floating IP và security group riêng.
 
-- **Application Flow:** `Client → HAProxy (:80, Host ACL) → NodePort (30081 / 30300 / 30900) → Pod`
-- **API Flow:** `kubectl (tls-server-name: 10.20.0.10) → HAProxy (:6443 TCP passthrough) → k8s-control-01:6443`
+Cấu hình hỗ trợ `plan` trước khi thay đổi, backup state và review phạm vi tài nguyên bị tác động. State hiện lưu local; không commit state, plan hoặc credentials lên Git.
 
-| Dịch vụ | Điểm truy cập | Backend |
-|---|---|---|
-| Kubernetes API | `172.30.0.156:6443` | Control Plane `:6443` |
-| Student Frontend | `http://student.lab.test` | NodePort `30081` (`student-web-external`) |
-| Student API | `http://student.lab.test/api/` | Nginx → `api:8080` (`student-api`) |
-| Grafana | `http://grafana.lab.internal` | NodePort `30300` (`grafana-external`, ACL `172.30.0.1/32`) |
-| Prometheus | `http://prometheus.lab.internal` | NodePort `30900` (`prometheus-external`, ACL `172.30.0.1/32`) |
-| MongoDB | Internal ClusterIP | `27017` (`mongodb.student.svc.cluster.local`) |
+### Ansible — Configuration Management
 
-*(Ghi chú: Argo CD giữ đường truy cập quản trị riêng qua NodePort của `argocd-server` trên đường Tailscale quản trị, chưa expose qua HAProxy.)*
+Ansible sử dụng Dynamic Inventory đọc Terraform outputs để tách `k8s_cluster` và `load_balancers`, không cần khai báo thủ công danh sách IP của từng VM.
 
----
+Các chức năng đã triển khai: cấu hình Ubuntu, containerd và Kubernetes packages; khởi tạo control plane bằng kubeadm; join worker, cài Calico; quản lý/kiểm tra Argo CD và Cinder CSI; deploy HAProxy bằng Jinja2 template và validate cấu hình trước khi reload. Playbook thay đổi hệ thống có cơ chế xác nhận rõ ràng. `site.yml` thực hiện verification mặc định, không tự bootstrap lại cluster.
 
-## 5. Ứng dụng Student Management & CI/CD GitOps
+**Kết quả nghiệm thu:** 9/9 inventory unit tests PASS, 5/5 VM trả `pong`, verification playbook không có task failed; chạy lại playbook HAProxy đạt `changed=0`. Cả hai Terraform environment đạt `No changes` tại lần kiểm tra cuối đã báo cáo.
 
-Ứng dụng nằm trong namespace **`student`**:
+## 3. Kubernetes & External Load Balancing
 
-| Thành phần | Công nghệ | Kubernetes Resource | Chức năng |
-|---|---|---|---|
-| Frontend | React + Nginx | `Deployment/student-web`, `Service/web:80`, `Service/student-web-external:30081` | Giao diện & reverse proxy `/api/` |
-| Backend | Spring Boot | `Deployment/student-api`, `Service/api:8080` | Xử lý REST API và nghiệp vụ |
-| Database | MongoDB | `StatefulSet/mongodb`, `Service/mongodb:27017` | Lưu trữ dữ liệu trên PVC `5Gi` |
-| Metrics Exporter | Percona MongoDB Exporter | `Deployment/mongodb-exporter`, `Service/mongodb-exporter:9216` | Xuất metrics MongoDB |
+### Kubernetes cluster
 
-### Argo CD Applications (Manual Sync)
+Cụm sử dụng Kubernetes **v1.36.5** (phiên bản được ghi nhận khi nghiệm thu), containerd và Calico CNI (VXLAN). Control Plane gồm kube-apiserver, etcd, scheduler và controller-manager. Ba worker có kubelet, containerd, kube-proxy và Calico.
 
-| Application | Nguồn cấu hình | Đối tượng quản lý |
-|---|---|---|
-| `student-management` | `kubernetes/apps/student-management/` | React frontend, Spring Boot backend, ServiceMonitor và API alerts |
-| `student-mongodb` | `kubernetes/databases/student-mongodb/` | MongoDB StatefulSet, Exporter, Backup CronJob và MongoDB alerts |
-| `monitoring` | Helm chart `kube-prometheus-stack` (`92.14.1`) | Prometheus Operator, Prometheus, Grafana, Alertmanager |
-| `external-access` | `kubernetes/platform/external-access/` | 3 NodePort Services (`student-web-external`, `grafana-external`, `prometheus-external`) |
+| Worker | Workload chính |
+| --- | --- |
+| Platform | Argo CD server, repo-server, application-controller và platform services |
+| Monitoring | Prometheus Operator, Prometheus, Grafana, Alertmanager, MongoDB Exporter |
+| Application | React/Nginx, Spring Boot API, MongoDB StatefulSet và các Job do Backup CronJob tạo |
 
-GitHub Actions (`.github/workflows/ci.yml`) chạy 4 jobs kiểm tra tự động: `terraform`, `ansible`, `helm`, `kubernetes`.
+Workload được phân bổ theo node selector. Cụm sử dụng một control plane và ba worker; chưa triển khai multi-control-plane.
 
----
+### HAProxy
 
-## 6. Persistent Storage, Observability & Backup DR
+HAProxy chạy trên VM `k8s-lb-01`, với Floating IP `172.30.0.156` và Fixed IP `10.20.0.20`.
 
-- **Cinder CSI:** StorageClass **`cinder-lvm`** (`cinder.csi.openstack.org`, `reclaimPolicy: Retain`, `WaitForFirstConsumer`, `allowVolumeExpansion: true`) cấp phát `5/5` PVC `Bound` cho MongoDB (`5Gi`), Prometheus (`3Gi`), Grafana (`1Gi`), Alertmanager (`1Gi`) và smoke test (`1Gi`).
-- **Observability:** `kube-prometheus-stack` tập trung trên `k8s-monitoring-01`; truy cập Grafana & Prometheus qua HAProxy (`http://grafana.lab.internal`, `http://prometheus.lab.internal`); Alertmanager gửi cảnh báo tới Telegram qua `AlertmanagerConfig`.
-- **MongoDB Backup & DR:** `CronJob/mongodb-daily-backup` (`0 2 * * *` `Asia/Ho_Chi_Minh`) trên `k8s-deploy-01` dump `--archive --gzip` kèm `.sha256` qua Tailscale tới NFS ngoài OpenStack (`100.127.56.99:/srv/nfs/mongodb-backups`), retention 30 ngày.
+- **Layer 4:** chuyển tiếp TCP `6443` từ kubectl tới kube-apiserver, giữ nguyên TLS passthrough và xác minh chứng chỉ.
+- **Layer 7:** định tuyến HTTP `80` theo Host header đến các NodePort Services trên cả ba worker; sử dụng round-robin và HTTP health check.
+- **Access control:** Grafana và Prometheus giới hạn theo admin CIDR; hostname không hợp lệ bị từ chối với HTTP `403`.
 
----
+Luồng quản trị và luồng ứng dụng độc lập:
 
-## 7. Kết quả Validation & Migration HAProxy
+```text
+kubectl -> HAProxy (TCP 6443) -> Control Plane / API Server
+Browser -> HAProxy (HTTP 80) -> Worker NodePort -> Service -> Pod
+```
 
-- **Terraform:** `foundation` và `k8s-cluster` đạt `No changes. Your infrastructure matches the configuration.` (`5/5` VMs `ACTIVE`).
-- **Ansible:** `9/9` unit tests PASS; `ansible all -m ping` `5/5` pong; `deploy-lb.yml` idempotency `changed=0`.
-- **HAProxy Runtime:** `10/10` backend servers `UP` (1 Control Plane `:6443`, 3 Workers cho mỗi dịch vụ `:30081`, `:30300`, `:30900`); `100/100` HTTP smoke test PASS; invalid host trả `403`.
-- **Kubernetes & TLS:** `4/4` nodes `Ready`, `/readyz` `ok`, Negative TLS test (`--tls-server-name=172.30.0.156`) bị từ chối đúng dự kiến.
-- **Prometheus Metrics:** `up{namespace="student",service="api"} == 1` và `mongodb_up{namespace="student"} == 1`.
-- **Traefik Removal:** Đã gỡ hoàn toàn Traefik Helm release (`uninstalled` giữ lịch sử), xóa Ingress manifests và xóa Security Group rule `30080`.
+NodePort sử dụng `externalTrafficPolicy: Cluster`, cho phép worker nhận request chuyển tiếp đến Pod đích trên node khác. HTTP ứng dụng không đi qua Control Plane. Argo CD giữ đường truy cập quản trị riêng, không được định tuyến qua HAProxy hiện tại.
 
----
+| Dịch vụ | Endpoint trong lab | Đích |
+| --- | --- | --- |
+| Kubernetes API | `https://172.30.0.156:6443` | Control Plane `6443` |
+| Student Web | `http://student.lab.test` | NodePort `30081` |
+| Student API | `http://student.lab.test/api/` | Nginx → ClusterIP API `8080` |
+| Grafana | `http://grafana.lab.internal` | NodePort `30300` |
+| Prometheus | `http://prometheus.lab.internal` | NodePort `30900` |
+| MongoDB | Internal Service `mongodb.student.svc.cluster.local` | ClusterIP `27017` |
 
-## 8. Trạng thái & Giới hạn hệ thống (Known Limitations)
+Các hostname trên được kiểm thử từ AIO với host mapping phù hợp; Floating IP không đồng nghĩa với public Internet access.
 
-> **Lưu ý kiến trúc:** Đây **không phải** High Availability Infrastructure. HAProxy thực hiện load balancing tới các Worker Nodes, nhưng bản thân HAProxy, Control Plane và OpenStack AIO vẫn là các Single Point of Failure (SPOF).
+### Migration từ Traefik sang External HAProxy
 
-| Hạng mục | Trạng thái | Ghi chú kỹ thuật |
-|---|---|---|
-| External Load Balancing | Hoàn thành | HAProxy L4 (`:6443`) + L7 (`:80`) tới 3 Worker NodePorts |
-| Infrastructure Automation | Hoàn thành | Terraform + Ansible Dynamic Inventory + Idempotency |
-| GitOps Deployment | Hoàn thành | 4 Argo CD Applications (Manual Sync) |
-| API TLS Validation | Hoàn thành | TLS passthrough giữ nguyên xác minh chứng chỉ Control Plane |
-| Monitoring & Backup | Đã triển khai | Prometheus/Grafana/Telegram + MongoDB NFS Backup (`lastSuccessfulTime: 2026-10-29T02:30:06Z`) |
-| Control Plane HA | Chưa triển khai | Single control plane `k8s-control-01` (SPOF) |
-| Load Balancer HA | Chưa triển khai | Single VM `k8s-lb-01` (SPOF) |
-| Physical Host HA | Chưa triển khai | Single OpenStack AIO host (SPOF) |
-| Application HTTPS | Chưa triển khai | HTTP `:80` nội bộ lab; chưa terminate TLS trên HAProxy |
-| Tenant Network Isolation | Chưa hoàn thiện | Rule `cluster_internal` vẫn mở trong `10.20.0.0/24` |
+Đã chuyển traffic theo từng giai đoạn: provision VM HAProxy → chạy song song với đường cũ → tạo NodePort Services qua GitOps → kiểm thử trực tiếp → cutover → diễn tập rollback → gỡ Traefik. Không rebuild cluster, không thay thế các Kubernetes VM hoặc database trong migration.
 
-*(Ghi chú bổ sung: Application `monitoring` vẫn giữ trạng thái `OutOfSync/Healthy` do Grafana Secret drift; Traefik CRDs và Helm history được giữ lại có chủ đích để phục vụ audit, không còn Traefik Controller chạy.)*
+**Kết quả:** 12/12 NodePort connectivity tests, 10/10 HAProxy backend servers `UP`, 100/100 HTTP smoke requests thành công, negative TLS test và ACL test PASS. Đã gỡ Helm release Traefik, xóa Ingress cũ và đúng một security group rule NodePort cũ. Helm history và CRDs được giữ lại; không còn Traefik controller phục vụ traffic.
 
----
+## 4. Application Deployment & GitOps
 
-## 9. Tài liệu vận hành (Runbooks)
+Student Management gồm ba tầng:
 
-Xem chi tiết trong [docs/runbooks/](docs/runbooks/):
-- `01_OpenStack_Terraform.md` — OpenStack AIO & Terraform
-- `02_Kubernetes_Ansible_Calico.md` — Kubernetes 4 node, Ansible & Calico
-- `03_Cinder_CSI_Storage.md` — OpenStack Cinder CSI Storage
-- `04_ArgoCD_HAProxy_Student_App.md` — Argo CD, External HAProxy & Student Management
-- `05_Prometheus_Grafana_Alertmanager.md` — Monitoring & Alerting
-- `06_Jenkins_CI_GitOps_Pipeline.md` — Jenkins CI & GitOps Pipeline
-- `07_MongoDB_NFS_Backup_DR.md` — MongoDB Backup & Disaster Recovery
-- `08_Incident_OpenStack_API.md` — Incident OpenStack API VIP
-- `09_HAProxy_Operations.md` — Vận hành & Troubleshooting External HAProxy
+```text
+React / Nginx -> Spring Boot REST API -> MongoDB
+```
+
+| Thành phần | Kubernetes resource | Chức năng |
+| --- | --- | --- |
+| Frontend | `Deployment/student-web`, `Service/web` | Phục vụ React; Nginx reverse proxy `/api/` |
+| Backend | `Deployment/student-api`, `Service/api` | Xử lý nghiệp vụ, cung cấp REST API và Actuator metrics |
+| Database | `StatefulSet/mongodb`, ClusterIP và headless Service | Lưu trữ dữ liệu với persistent volume Cinder |
+| Exporter | `Deployment/mongodb-exporter`, ServiceMonitor | Thu thập metrics MongoDB trên Monitoring Worker |
+
+Manifest sử dụng readiness/liveness/startup probes tùy workload, resource requests/limits và tham chiếu Kubernetes Secret cho thông tin database. Backend và MongoDB không được expose trực tiếp qua HAProxy.
+
+### Argo CD
+
+| Application | Nguồn cấu hình | Quản lý |
+| --- | --- | --- |
+| `student-management` | `kubernetes/apps/student-management/` | Frontend, backend, ServiceMonitor, API alerts |
+| `student-mongodb` | `kubernetes/databases/student-mongodb/` | Database, exporter, backup và alerts |
+| `monitoring` | Helm `kube-prometheus-stack` | Monitoring stack và cấu hình persistence |
+| `external-access` | `kubernetes/platform/external-access/` | Ba NodePort Services |
+
+Argo CD sử dụng **Manual Sync**: review và merge PR, refresh/diff Application rồi Sync có kiểm soát. Không mô tả đây là hệ thống tự động deploy ngay khi push code.
+
+### Jenkins CI/CD
+
+Application source và GitOps infrastructure được tách thành hai repository:
+
+- [Application repository — springboot-react-mongo-deploy](https://github.com/hoang4325/springboot-react-mongo-deploy)
+- [Infrastructure & GitOps repository — Openstack-Cloud-Native-Private](https://github.com/hoang4325/Openstack-Cloud-Native-Private)
+
+```text
+Application source -> Jenkins build / test (theo pipeline)
+                   -> Build & push Docker image
+                   -> Create GitOps PR (update image tag)
+                   -> Review & merge PR
+                   -> Argo CD Manual Sync
+                   -> Kubernetes rollout & health verification
+```
+
+Backend pipeline đã có bằng chứng chạy `SUCCESS`, tạo GitOps branch `ci/jenkins-student-api-9` và PR #11. Backend triển khai với image tag `9` đã được xác minh health và metrics. Rollback ứng dụng thực hiện bằng revert image tag trong GitOps rồi Sync lại, có kiểm tra tương thích dữ liệu. Chưa có đủ bằng chứng cho toàn bộ frontend pipeline hoặc automatic application rollback.
+
+### GitHub Actions — Infrastructure CI
+
+Workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) kiểm tra pull request và master: Terraform fmt/validate, Ansible inventory unit tests/syntax/lint, Helm template rendering và Kustomize/NodePort validation. Đây là CI kiểm tra cấu hình, không phải pipeline deploy ứng dụng Jenkins.
+
+Tại lần kiểm tra GitHub ngày 02/12/2026, [workflow run của commit `c58d483`](https://github.com/hoang4325/Openstack-Cloud-Native-Private/actions/runs/46625625794) đạt **3/4 job**: Terraform, Helm và Kubernetes thành công; Ansible job thất bại ở bước `Ansible lint`. Kết quả này được phân biệt với các lần chạy Ansible thành công trực tiếp trên lab.
+
+## 5. Persistent Storage & Backup / Recovery
+
+### OpenStack Cinder CSI
+
+Cinder CSI cấp phát block storage qua StorageClass `cinder-lvm`, với `ReadWriteOnce`, `Retain`, `WaitForFirstConsumer` và volume expansion được bật. Storage phục vụ MongoDB trên Application Worker và Prometheus, Grafana, Alertmanager trên Monitoring Worker.
+
+| Workload | PVC yêu cầu |
+| --- | ---: |
+| MongoDB | 5 GiB |
+| Prometheus | 3 GiB |
+| Grafana | 1 GiB |
+| Alertmanager | 1 GiB |
+| Storage smoke test | 1 GiB |
+
+Kết quả nghiệm thu: **5/5 PVC `Bound`**, MongoDB vẫn Running sau HAProxy migration.
+
+### MongoDB Backup & Disaster Recovery
+
+`CronJob/mongodb-daily-backup` chạy theo lịch **02:00 hằng ngày (Asia/Ho_Chi_Minh)** trên `k8s-deploy-01`. Job sử dụng `mongodump --archive --gzip`, ghi file trực tiếp qua NFS trên mạng Tailscale, tạo SHA-256 checksum, kiểm tra mount/dung lượng và thực hiện retention khoảng 30 ngày.
+
+```text
+MongoDB -> Backup Job (mongodump) -> Tailscale / NFS -> External NFS Server
+```
+
+Kho backup tách khỏi OpenStack AIO và không đi qua Cinder CSI. NFS Server: `100.127.56.99:/srv/nfs/mongodb-backups`.
+
+**Kết quả kiểm thử ngày 29/10/2026:** 10/10 test case backup/DR trong phạm vi lab PASS; backup thủ công và theo lịch thử nghiệm thành công, checksum hợp lệ, phát hiện archive bị sửa, retention và cảnh báo lỗi đã được diễn tập. Restore vào MongoDB Pod cách ly khôi phục **6/6 documents, 0 lỗi**. Đây là kiểm thử dữ liệu lab, không phải cam kết RPO/RTO production.
+
+Lần backup theo lịch thành công gần nhất được báo cáo trong final validation là `2026-10-29T02:30:06Z`. Chưa có bằng chứng mới về archive/checksum sau khi lab hoạt động trở lại; cần tạo và xác minh backup mới trước thay đổi lớn.
+
+## 6. Observability & Alerting
+
+Monitoring được triển khai bằng Helm chart `kube-prometheus-stack` phiên bản `92.14.1`, quản lý bởi Argo CD.
+
+| Thành phần | Chức năng |
+| --- | --- |
+| Prometheus / Prometheus Operator | Thu thập metrics và quản lý scrape/alert configuration |
+| Grafana | Dashboard theo dõi hệ thống và ứng dụng |
+| Spring Boot Actuator + ServiceMonitor | Thu thập API availability và HTTP metrics |
+| MongoDB Exporter | Xuất metrics trạng thái MongoDB |
+| Alertmanager | Nhóm và chuyển cảnh báo tới Telegram |
+| PrometheusRule | Cảnh báo API down/5xx, MongoDB, PVC và backup failed/stale |
+
+Luồng: `Application / Exporters -> Prometheus -> Grafana / Alertmanager -> Telegram`.
+
+Đã kiểm chứng Student API `up=1`, MongoDB `mongodb_up=1`, các endpoint Grafana và Prometheus hoạt động qua HAProxy. Tuyến cảnh báo Telegram đã được thử với synthetic alert và backup failure/stale drill trong lab; không khẳng định mọi kịch bản lỗi production đã được kiểm thử.
+
+## 7. Kết quả triển khai và nghiệm thu
+
+Các số liệu dưới đây là kết quả đã ghi nhận trong quá trình vận hành lab và migration, không phải trạng thái realtime hay benchmark hiệu năng.
+
+| Hạng mục | Kết quả |
+| --- | --- |
+| OpenStack VM | 5/5 `ACTIVE` |
+| Kubernetes nodes | 4/4 `Ready` |
+| Terraform foundation / cluster | `No changes` tại final validation |
+| Ansible inventory unit tests | 9/9 PASS |
+| Ansible connectivity | 5/5 `pong` |
+| Ansible verification | `failed=0`, `unreachable=0` |
+| HAProxy idempotency | `changed=0` |
+| HAProxy backend health | 10/10 `UP` |
+| NodePort connectivity | 12/12 PASS |
+| HTTP smoke test | 100/100 PASS, 0 lỗi |
+| Kubernetes API TLS | Positive test PASS, negative test bị từ chối đúng dự kiến |
+| HAProxy migration rollback drill | Direct → Legacy → Direct thành công (trước khi gỡ Traefik) |
+| Persistent storage | 5/5 PVC `Bound` |
+| Application health | Frontend `/healthz` OK, API `UP` |
+| Monitoring | Student API `up=1`, `mongodb_up=1` |
+| GitOps | 3/4 Applications `Synced/Healthy`; `monitoring` `OutOfSync/Healthy` |
+| Jenkins backend | Build/PR pipeline `SUCCESS` đã ghi nhận |
+| GitHub Actions | 3/4 job PASS ở run nêu trên; Ansible lint cần xử lý |
+| Backup & DR drill | 10/10 PASS (29/10/2026); restore cách ly 6/6 documents |
+
+## 8. Repository Structure & Runbooks
+
+```text
+.
+├── .github/workflows/ci.yml
+├── terraform/
+│   ├── environments/lab/
+│   │   ├── foundation/
+│   │   └── k8s-cluster/
+│   └── modules/
+│       ├── foundation/
+│       ├── k8s-cluster/
+│       └── load-balancer/
+├── ansible/
+│   ├── inventories/lab/
+│   ├── playbooks/
+│   ├── roles/
+│   ├── tests/
+│   └── site.yml
+├── kubernetes/
+│   ├── apps/student-management/
+│   ├── databases/student-mongodb/
+│   ├── platform/external-access/
+│   └── storage/
+├── gitops/applications/
+└── docs/
+    ├── architecture/
+    │   └── Sơ đồ kiến trúc Kubernetes.png
+    └── runbooks/
+```
+
+| Runbook | Nội dung |
+| --- | --- |
+| [01 — OpenStack & Terraform](docs/runbooks/01_OpenStack_Terraform.md) | Provisioning, network và tài nguyên VM |
+| [02 — Kubernetes & Ansible](docs/runbooks/02_Kubernetes_Ansible_Calico.md) | Bootstrap, worker, Calico và verification |
+| [03 — Cinder CSI](docs/runbooks/03_Cinder_CSI_Storage.md) | StorageClass, PVC và storage troubleshooting |
+| [04 — Argo CD & HAProxy](docs/runbooks/04_ArgoCD_HAProxy_Student_App.md) | Application deployment và access |
+| [05 — Monitoring](docs/runbooks/05_Prometheus_Grafana_Alertmanager.md) | Metrics, dashboard và alerting |
+| [06 — Jenkins & GitOps](docs/runbooks/06_Jenkins_CI_GitOps_Pipeline.md) | Build, release và rollback |
+| [07 — Backup & DR](docs/runbooks/07_MongoDB_NFS_Backup_DR.md) | Backup MongoDB, checksum và restore |
+| [08 — OpenStack API Incident](docs/runbooks/08_Incident_OpenStack_API.md) | Incident record và hướng khoanh vùng |
+| [09 — HAProxy Operations](docs/runbooks/09_HAProxy_Operations.md) | Deploy, health check, recovery và troubleshooting |
+
+## 9. Known Limitations & Next Steps
+
+Đây là hạ tầng lab đã triển khai và kiểm thử, **chưa phải kiến trúc High Availability hoàn chỉnh**.
+
+- Single Control Plane, single HAProxy và OpenStack AIO trên một host vẫn là các single points of failure. MongoDB và các workload ứng dụng chính hiện chỉ có một replica.
+- Application traffic dùng HTTP trong mạng lab; chưa triển khai HTTPS application, HAProxy HA hoặc cô lập tenant network chi tiết. NodePort không được bảo vệ toàn diện chỉ bằng ACL trên HAProxy.
+- Monitoring còn Grafana configuration drift; cần review diff trước khi Sync. Ansible lint trên CI cần xử lý; một số runbook cũ còn thông tin lịch sử.
+- Cần xác minh backup mới, bổ sung kiểm thử CI/CD frontend và chuẩn hóa các Helm values cần thiết để tái triển khai từ đầu.
+- Hướng phát triển: đánh giá phương án chuyển sang 3 Control Plane với endpoint ổn định, backup etcd/PKI và kiểm thử failover; tiếp tục network hardening, application TLS, chuẩn hóa CI và diễn tập recovery.
 
 ---
 
